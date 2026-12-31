@@ -35,38 +35,42 @@ let tsLoader;
 
 const MODULE_NAME = "postcss";
 
+const createSearchPlaces = (moduleName) => [
+  // Prefer popular format
+  "package.json",
+  `${moduleName}.config.js`,
+  `${moduleName}.config.mjs`,
+  `${moduleName}.config.cjs`,
+  `${moduleName}.config.ts`,
+  `${moduleName}.config.mts`,
+  `${moduleName}.config.cts`,
+  `.${moduleName}rc`,
+  `.${moduleName}rc.json`,
+  `.${moduleName}rc.js`,
+  `.${moduleName}rc.mjs`,
+  `.${moduleName}rc.cjs`,
+  `.${moduleName}rc.ts`,
+  `.${moduleName}rc.mts`,
+  `.${moduleName}rc.cts`,
+  `.${moduleName}rc.yaml`,
+  `.${moduleName}rc.yml`,
+  `.config/${moduleName}rc`,
+  `.config/${moduleName}rc.json`,
+  `.config/${moduleName}rc.yaml`,
+  `.config/${moduleName}rc.yml`,
+  `.config/${moduleName}rc.js`,
+  `.config/${moduleName}rc.mjs`,
+  `.config/${moduleName}rc.cjs`,
+  `.config/${moduleName}rc.ts`,
+  `.config/${moduleName}rc.mts`,
+  `.config/${moduleName}rc.cts`,
+];
+
+const SEARCH_PLACES = createSearchPlaces(MODULE_NAME);
+
 function createExplorer() {
   const moduleName = MODULE_NAME;
-  const searchPlaces = [
-    // Prefer popular format
-    "package.json",
-    `${moduleName}.config.js`,
-    `${moduleName}.config.mjs`,
-    `${moduleName}.config.cjs`,
-    `${moduleName}.config.ts`,
-    `${moduleName}.config.mts`,
-    `${moduleName}.config.cts`,
-    `.${moduleName}rc`,
-    `.${moduleName}rc.json`,
-    `.${moduleName}rc.js`,
-    `.${moduleName}rc.mjs`,
-    `.${moduleName}rc.cjs`,
-    `.${moduleName}rc.ts`,
-    `.${moduleName}rc.mts`,
-    `.${moduleName}rc.cts`,
-    `.${moduleName}rc.yaml`,
-    `.${moduleName}rc.yml`,
-    `.config/${moduleName}rc`,
-    `.config/${moduleName}rc.json`,
-    `.config/${moduleName}rc.yaml`,
-    `.config/${moduleName}rc.yml`,
-    `.config/${moduleName}rc.js`,
-    `.config/${moduleName}rc.mjs`,
-    `.config/${moduleName}rc.cjs`,
-    `.config/${moduleName}rc.ts`,
-    `.config/${moduleName}rc.mts`,
-    `.config/${moduleName}rc.cts`,
-  ];
+  const searchPlaces = createSearchPlaces(moduleName);
 
   const loaders = {
     ".js": async (...args) => {
@@ -156,7 +160,47 @@ function createExplorer() {
 // A new compilation (e.g. a watch rebuild) gets a new explorer.
 const explorerCache = createCompilationCache();
 
+// Register the config files cosmiconfig checked, but did not find, as missing
+// dependencies. Without this a new config closer to the resource does not
+// invalidate persistent caches such as webpack's filesystem cache.
+function addMissingConfigDependencies(loaderContext, searchPath, result) {
+  if (typeof loaderContext.addMissingDependency !== "function") {
+    return;
+  }
+
+  const stopDirectory = path.resolve(
+    result
+      ? path.dirname(result.filepath)
+      : loaderContext.rootContext || path.parse(searchPath).root,
+  );
+  const foundFile = result ? path.resolve(result.filepath) : null;
+  let directory = path.resolve(searchPath);
+
+  while (true) {
+    for (const searchPlace of SEARCH_PLACES) {
+      const candidate = path.join(directory, searchPlace);
+
+      if (candidate !== foundFile) {
+        loaderContext.addMissingDependency(candidate);
+      }
+    }
+
+    if (directory === stopDirectory) {
+      break;
+    }
+
+    const parent = path.dirname(directory);
+
+    if (parent === directory) {
+      break;
+    }
+
+    directory = parent;
+  }
+}
+
 async function loadConfig(loaderContext, config, postcssOptions) {
+  const explicitConfig = typeof config === "string";
   const searchPath =
     typeof config === "string"
       ? path.resolve(config)
@@ -179,6 +223,14 @@ async function loadConfig(loaderContext, config, postcssOptions) {
   const result = await (stats.isFile()
     ? explorer.load(searchPath)
     : explorer.search(searchPath));
+
+  if (!explicitConfig) {
+    addMissingConfigDependencies(
+      loaderContext,
+      path.dirname(loaderContext.resourcePath),
+      result,
+    );
+  }
 
   if (!result) {
     return {};
