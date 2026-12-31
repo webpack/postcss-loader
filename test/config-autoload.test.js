@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 import { loadConfig } from "../src/utils";
@@ -211,6 +212,83 @@ describe("autoload config", () => {
       await loadConfig(loaderContext, path.resolve("unresolved"));
     } catch (error) {
       expect(error.message).toMatch(/^No PostCSS config found in: (.*)$/);
+    }
+  });
+});
+
+describe("autoload config missing dependencies", () => {
+  it("should add missing dependencies up to the found ancestor config", async () => {
+    const directory = fs.mkdtempSync(
+      path.join(os.tmpdir(), "postcss-loader-autoload-"),
+    );
+
+    try {
+      fs.mkdirSync(path.join(directory, "src"));
+      fs.writeFileSync(
+        path.join(directory, "postcss.config.js"),
+        "module.exports = { plugins: [] };",
+      );
+
+      const addMissingDependency = jest.fn();
+      const context = {
+        fs,
+        resourcePath: path.join(directory, "src", "index.css"),
+        rootContext: directory,
+        addBuildDependency: () => true,
+        addDependency: () => true,
+        addMissingDependency,
+      };
+
+      await loadConfig(context, {});
+
+      expect(addMissingDependency).toHaveBeenCalledWith(
+        path.join(directory, "src", ".postcssrc"),
+      );
+      expect(addMissingDependency).toHaveBeenCalledWith(
+        path.join(directory, "src", "postcss.config.js"),
+      );
+      expect(addMissingDependency).toHaveBeenCalledWith(
+        path.join(directory, ".postcssrc.json"),
+      );
+      expect(addMissingDependency).not.toHaveBeenCalledWith(
+        path.join(directory, "postcss.config.js"),
+      );
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("should add missing dependencies up to the root context when no config exists", async () => {
+    const directory = fs.mkdtempSync(
+      path.join(os.tmpdir(), "postcss-loader-autoload-"),
+    );
+
+    try {
+      fs.mkdirSync(path.join(directory, "src"));
+
+      const addMissingDependency = jest.fn();
+      const context = {
+        fs,
+        resourcePath: path.join(directory, "src", "index.css"),
+        rootContext: directory,
+        addBuildDependency: () => true,
+        addDependency: () => true,
+        addMissingDependency,
+      };
+
+      await loadConfig(context, {});
+
+      expect(addMissingDependency).toHaveBeenCalledWith(
+        path.join(directory, "src", ".postcssrc"),
+      );
+      expect(addMissingDependency).toHaveBeenCalledWith(
+        path.join(directory, "postcss.config.js"),
+      );
+      expect(addMissingDependency).not.toHaveBeenCalledWith(
+        path.join(path.dirname(directory), "postcss.config.js"),
+      );
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true });
     }
   });
 });
